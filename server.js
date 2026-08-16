@@ -3,6 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const chatRoutes = require('./routes/chat');
+const contactRoutes = require('./routes/contact');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -14,6 +15,7 @@ app.use(cors());
 app.use(express.json());
 
 app.use('/api', chatRoutes);
+app.use('/api', contactRoutes);
 
 app.get('/', (req, res) => {
   res.json({ status: 'ok', service: 'sela-backend' });
