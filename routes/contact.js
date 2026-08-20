@@ -1,19 +1,21 @@
 // routes/contact.js
 // Recibe solicitudes de estudio bíblico.
+// Usa SendGrid (API por HTTPS) porque Render bloquea SMTP, y a diferencia de
+// Resend sin dominio verificado, SendGrid con "Single Sender Verification"
+// (verificar tu correo con un clic, sin necesitar dominio propio ni DNS)
+// SÍ deja enviar a cualquier destinatario.
+//
 // 1. Envía un correo de notificación a rebeca07e.r@gmail.com
 // 2. Envía un correo de confirmación a la persona que llenó el formulario
 
 const express = require('express');
-const nodemailer = require('nodemailer');
+const sgMail = require('@sendgrid/mail');
 const router = express.Router();
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
-});
+sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+
+// CAMBIA: debe ser EXACTAMENTE el correo que verificaste como "Single Sender" en SendGrid.
+const REMITENTE = 'rebeca07e.r@gmail.com';
 
 router.post('/estudio', async (req, res) => {
   try {
@@ -26,9 +28,9 @@ router.post('/estudio', async (req, res) => {
     const modalidadTexto = modalidad === 'en-linea' ? 'En línea' : 'Presencial';
 
     // 1. Correo de notificación para ti
-    await transporter.sendMail({
-      from: `"Selá" <${process.env.GMAIL_USER}>`,
+    await sgMail.send({
       to: 'rebeca07e.r@gmail.com',
+      from: REMITENTE,
       subject: `Nueva solicitud de estudio bíblico — ${nombre}`,
       html: `
         <div style="font-family: sans-serif; max-width: 500px;">
@@ -46,30 +48,35 @@ router.post('/estudio', async (req, res) => {
     });
 
     // 2. Correo de confirmación para la persona
-    await transporter.sendMail({
-      from: `"Selá — Estudios Bíblicos" <${process.env.GMAIL_USER}>`,
-      to: correo,
-      subject: 'Recibimos tu solicitud de estudio bíblico',
-      html: `
-        <div style="font-family: sans-serif; max-width: 500px;">
-          <h2>Hola ${nombre},</h2>
-          <p style="font-size: 16px; line-height: 1.6; color: #333;">
-            Tus datos se registraron correctamente. Pronto alguien de nuestro equipo se comunicará contigo
-            para acompañarte en tu estudio bíblico.
-          </p>
-          <p style="font-size: 16px; line-height: 1.6; color: #333;">
-            Mientras tanto, te invitamos a explorar nuestro sitio y hablar con nuestro
-            <strong>Asistente Bíblico</strong> si tienes alguna duda teológica.
-          </p>
-          <br>
-          <p style="color: #999; font-size: 13px;">— Equipo Selá</p>
-        </div>
-      `,
-    });
+    try {
+      await sgMail.send({
+        to: correo,
+        from: REMITENTE,
+        subject: 'Recibimos tu solicitud de estudio bíblico',
+        html: `
+          <div style="font-family: sans-serif; max-width: 500px;">
+            <h2>Hola ${nombre},</h2>
+            <p style="font-size: 16px; line-height: 1.6; color: #333;">
+              Tus datos se registraron correctamente. Pronto alguien de nuestro equipo se comunicará contigo
+              para acompañarte en tu estudio bíblico.
+            </p>
+            <p style="font-size: 16px; line-height: 1.6; color: #333;">
+              Mientras tanto, te invitamos a explorar nuestro sitio y hablar con nuestro
+              <strong>Asistente Bíblico</strong> si tienes alguna duda teológica.
+            </p>
+            <br>
+            <p style="color: #999; font-size: 13px;">— Equipo Selá</p>
+          </div>
+        `,
+      });
+    } catch (errConfirmacion) {
+      console.error('No se pudo enviar la confirmación a la persona:', errConfirmacion?.response?.body || errConfirmacion);
+      // No tumbamos la petición por esto: la notificación a ti ya se mandó.
+    }
 
     return res.json({ ok: true });
   } catch (error) {
-    console.error('Error en /estudio:', error);
+    console.error('Error en /estudio:', error?.response?.body || error);
     return res.status(500).json({ error: 'No se pudo enviar la solicitud.' });
   }
 });
