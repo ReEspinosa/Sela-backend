@@ -183,4 +183,17 @@ function formatearContexto(fragmentos) {
   return bloques.join('\n\n');
 }
 
-module.exports = { buscarContexto, formatearContexto, encontrarCitas };
+// Devuelve el texto exacto de una referencia ("1 Samuel 16:7", "Salmos 23:1-3")
+// como { referencia, texto } sin números de versículo, o null si no existe.
+async function textoBiblico(ref) {
+  const db = cliente();
+  if (!db) return null;
+  const [cita] = encontrarCitas(ref, 1);
+  if (!cita) return null;
+  const [r] = await traerCitas(db, [cita]);
+  if (!r) return null;
+  const texto = r.texto.replace(/(^|\s)\d{1,3}\s/g, '$1').replace(/\s+/g, ' ').trim();
+  return { referencia: r.referencia, texto };
+}
+
+module.exports = { buscarContexto, formatearContexto, encontrarCitas, textoBiblico };
