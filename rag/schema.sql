@@ -94,3 +94,11 @@ $$;
 -- Solo el backend (con la service_role key) puede leer/escribir.
 alter table versiculos enable row level security;
 alter table fragmentos enable row level security;
+
+-- Permisos explícitos para la API (por si el proyecto no expone tablas nuevas
+-- automáticamente). anon/authenticated NO reciben acceso.
+grant usage on schema public to service_role;
+grant all on table versiculos, fragmentos to service_role;
+grant execute on function buscar_fragmentos(vector, text, int, text) to service_role;
+revoke all on table versiculos, fragmentos from anon, authenticated;
+revoke execute on function buscar_fragmentos(vector, text, int, text) from anon, authenticated, public;
