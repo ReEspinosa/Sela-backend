@@ -14,7 +14,8 @@ const { buscarContexto } = require('../rag/buscar');
   const fragmentos = await buscarContexto(pregunta);
   console.log(`${fragmentos.length} textos en ${Date.now() - t0} ms\n`);
   for (const f of fragmentos) {
-    const puntaje = f.similitud != null ? ` (${f.similitud.toFixed(3)})` : ' (cita exacta)';
+    const puntaje =
+      f.similitud != null ? ` (${f.similitud.toFixed(3)})` : f.citadaPorEgw ? ' (citado por EGW)' : ' (cita exacta)';
     console.log(`• ${f.obra} — ${f.referencia}${puntaje}`);
     console.log(`  ${f.texto.slice(0, 220).replace(/\s+/g, ' ')}...\n`);
   }

@@ -17,6 +17,7 @@ const { embeddings } = require('./subir');
 const CANT_BIBLIA = 5;
 const CANT_EGW = 4;
 const MAX_VERSICULOS_CITA = 12;
+const CITAS_DE_EGW = 4;
 
 let supabase = null;
 function cliente() {
@@ -53,9 +54,9 @@ const ALTERNATIVAS = [...NOMBRES.keys()]
   .sort((a, b) => b.length - a.length)
   .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s*'))
   .join('|');
-const CITA = new RegExp(`(?:^|[^\\p{L}\\d])(${ALTERNATIVAS})\\.?\\s*(\\d{1,3})\\s*[:.,]\\s*(\\d{1,3})(?:\\s*[-–]\\s*(\\d{1,3}))?`, 'giu');
+const CITA = new RegExp(`(?:^|[^\\p{L}\\d])(${ALTERNATIVAS})\\.?\\s*(\\d{1,3})\\s*[:.,]\\s*(\\d{1,3})(?:\\s*[-–,]\\s*(\\d{1,3}))?`, 'giu');
 
-function encontrarCitas(texto) {
+function encontrarCitas(texto, max = 3) {
   const citas = [];
   const t = normalizar(texto);
   for (const m of t.matchAll(CITA)) {
@@ -63,11 +64,13 @@ function encontrarCitas(texto) {
     if (!libro) continue;
     const cap = Number(m[2]);
     const desde = Number(m[3]);
-    const hasta = Math.min(Number(m[4] || m[3]), desde + MAX_VERSICULOS_CITA - 1);
-    if (hasta < desde) continue;
+    let hasta = Math.min(Number(m[4] || m[3]), desde + MAX_VERSICULOS_CITA - 1);
+    if (hasta < desde) hasta = desde; // "Juan 3:16, 2 Timoteo..." -> solo 3:16
+    const clave = `${libro.num}:${cap}:${desde}`;
+    if (citas.some((c) => `${c.num}:${c.cap}:${c.desde}` === clave)) continue;
     citas.push({ ...libro, cap, desde, hasta });
   }
-  return citas.slice(0, 3);
+  return citas.slice(0, max);
 }
 
 async function traerCitas(db, citas) {
@@ -102,10 +105,15 @@ async function buscarContexto(pregunta) {
   if (!db || !pregunta?.trim()) return [];
 
   try {
-    const citas = encontrarCitas(pregunta);
-    const [exactas, [vector]] = await Promise.all([traerCitas(db, citas), embeddings([pregunta.slice(0, 2000)])]);
+    // 1. Pasajes que la persona citó ("explícame Juan 3:16").
+    const pedidas = await traerCitas(db, encontrarCitas(pregunta));
 
+    // 2. Vector de la pregunta. Si citó un pasaje, se busca con el TEXTO del pasaje,
+    //    no con "Juan 3:16" (el número no dice nada del tema).
+    const paraBuscar = [pregunta, ...pedidas.map((p) => p.texto)].join('\n').slice(0, 2000);
+    const [vector] = await embeddings([paraBuscar]);
     const params = { query_embedding: vector, query_texto: pregunta.slice(0, 500) };
+
     const [biblia, egw] = await Promise.all([
       db.rpc('buscar_fragmentos', { ...params, cantidad: CANT_BIBLIA, solo_fuente: 'biblia' }),
       db.rpc('buscar_fragmentos', { ...params, cantidad: CANT_EGW, solo_fuente: 'egw' }),
@@ -113,10 +121,29 @@ async function buscarContexto(pregunta) {
     if (biblia.error) throw biblia.error;
     if (egw.error) throw egw.error;
 
-    // Las citas exactas van primero; se quitan fragmentos repetidos.
-    const vistos = new Set(exactas.map((e) => e.referencia));
-    const resto = [...(biblia.data || []), ...(egw.data || [])].filter((f) => !vistos.has(f.referencia));
-    return [...exactas, ...resto];
+    // 3. Versículos que citan los párrafos de EGW encontrados. La búsqueda en EGW es
+    //    muy precisa en temas doctrinales y sus párrafos citan justo los textos clave
+    //    (ej. estado de los muertos -> Eclesiastés 9:5, Salmos 146:4).
+    const citadasPorEgw = await traerCitas(
+      db,
+      encontrarCitas((egw.data || []).map((f) => f.texto).join('\n'), CITAS_DE_EGW),
+    );
+
+    // Orden: lo que pidió la persona, lo que cita EGW, búsqueda en la Biblia, EGW.
+    const vistos = new Set();
+    const unicos = (lista) =>
+      lista.filter((f) => {
+        if (vistos.has(f.referencia)) return false;
+        vistos.add(f.referencia);
+        return true;
+      });
+    const cantBiblia = citadasPorEgw.length >= 2 ? 3 : CANT_BIBLIA;
+    return [
+      ...unicos(pedidas),
+      ...unicos(citadasPorEgw.map((c) => ({ ...c, exacta: false, citadaPorEgw: true }))),
+      ...unicos(biblia.data || []).slice(0, cantBiblia),
+      ...unicos(egw.data || []),
+    ];
   } catch (e) {
     console.error('RAG: no se pudo buscar contexto:', e.message || e);
     return [];
@@ -128,7 +155,7 @@ function formatearContexto(fragmentos) {
   if (!fragmentos.length) return '';
   const bloques = fragmentos.map((f, i) => {
     const fuente = f.fuente === 'biblia' ? `Biblia ${f.obra}` : `Elena G. de White, "${f.obra}"`;
-    return `[${i + 1}] ${fuente} — ${f.referencia}${f.exacta ? ' (pasaje que pidió la persona)' : ''}\n${f.texto}`;
+    return `[${i + 1}] ${fuente} — ${f.referencia}${f.exacta ? ' (pasaje que pidió la persona)' : ''}${f.citadaPorEgw ? ' (texto clave citado por Elena G. de White)' : ''}\n${f.texto}`;
   });
   return bloques.join('\n\n');
 }
