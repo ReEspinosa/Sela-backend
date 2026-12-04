@@ -4,6 +4,7 @@
 // mostrar la respuesta palabra por palabra según se va generando.
 
 const express = require('express');
+const { buscarContexto, formatearContexto } = require('../rag/buscar');
 const router = express.Router();
 
 const DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
@@ -18,6 +19,13 @@ Reglas de contenido:
 - Tus respuestas se basan en la Biblia y en la doctrina adventista: la Biblia como única regla de fe, el sábado, el estado de los muertos, la salvación por gracia mediante la fe en Jesucristo, el bautismo por inmersión, la mayordomía del cuerpo, y la segunda venida de Cristo.
 - Incluye una cita bíblica textual con su referencia exacta (libro, capítulo y versículo).
 - Incluye una referencia breve a un libro de Elena G. de White relacionado con el tema, aclarando que es un consejo inspirado, no al mismo nivel que la Biblia.
+
+Reglas de fuentes — OBLIGATORIAS:
+- Junto con la pregunta recibirás "TEXTOS DE REFERENCIA" sacados de la Biblia (Reina-Valera 1909) y de libros de Elena G. de White. Básate en ellos.
+- Cuando cites la Biblia textualmente, copia las palabras EXACTAS de esos textos y pon su referencia. Nunca cites de memoria un versículo que no esté en los textos de referencia; si necesitas uno que no está, menciónalo solo por su referencia (ej. "ver Romanos 6:23") sin inventar el texto.
+- Cuando cites a Elena G. de White, usa solo lo que está en los textos de referencia y pon la obra y su referencia tal como aparece (ej. "El Deseado de todas las gentes, DTG 265"). Nunca inventes frases ni páginas.
+- Si los textos de referencia no tienen nada de Elena G. de White relacionado con la pregunta, omite esa parte en vez de inventarla.
+- Si la persona pidió un pasaje específico y aparece marcado como "pasaje que pidió la persona", cítalo completo.
 - Si la pregunta no tiene relación con la fe, respóndela con amabilidad y redirige hacia esos temas.
 - No uses emojis.
 
@@ -52,6 +60,23 @@ router.post('/chat', async (req, res) => {
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
       .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
 
+    // RAG: busca los textos de la Biblia y de Elena G. de White para esta pregunta.
+    // Si la última pregunta es corta ("¿y por qué?"), se junta con la anterior para
+    // que la búsqueda tenga contexto.
+    const preguntas = historialLimpio.filter((m) => m.role === 'user').map((m) => m.content);
+    const ultima = preguntas[preguntas.length - 1] || '';
+    const consulta = ultima.length < 60 && preguntas.length > 1 ? `${preguntas[preguntas.length - 2]}\n${ultima}` : ultima;
+    const fragmentos = await buscarContexto(consulta);
+    const contexto = formatearContexto(fragmentos);
+
+    const mensajesSistema = [{ role: 'system', content: SYSTEM_PROMPT }];
+    if (contexto) {
+      mensajesSistema.push({
+        role: 'system',
+        content: `TEXTOS DE REFERENCIA para responder la última pregunta (úsalos según las reglas de fuentes):\n\n${contexto}`,
+      });
+    }
+
     const deepseekResponse = await fetch(DEEPSEEK_URL, {
       method: 'POST',
       headers: {
@@ -60,9 +85,9 @@ router.post('/chat', async (req, res) => {
       },
       body: JSON.stringify({
         model: 'deepseek-chat',
-        messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...historialLimpio],
+        messages: [...mensajesSistema, ...historialLimpio],
         temperature: 0.3,
-        max_tokens: 500, // CAMBIA: bajado de 900 a 500, respuestas más cortas = más rápidas
+        max_tokens: 600, // un poco más que antes porque ahora las citas son textuales
         stream: true,
       }),
     });
