@@ -15,7 +15,9 @@ const { LIBROS } = require('./libros');
 const { embeddings } = require('./subir');
 
 const CANT_BIBLIA = 5;
-const CANT_EGW = 4;
+const CANT_EGW = 4;          // párrafos de EGW que se pasan al modelo
+const CANDIDATOS_EGW = 16;   // se buscan más para poder elegir de libros distintos
+const LIBROS_EGW = 3;        // se intenta cubrir hasta 3 libros distintos
 const MAX_VERSICULOS_CITA = 12;
 const CITAS_DE_EGW = 4;
 
@@ -97,6 +99,26 @@ async function traerCitas(db, citas) {
   return resultados;
 }
 
+// Elige párrafos de EGW de libros distintos: primero el mejor de cada libro (hasta
+// LIBROS_EGW libros), luego completa con los siguientes mejores. Así la respuesta
+// puede citar, por ejemplo, El camino a Cristo + El Deseado + El conflicto.
+function variarLibros(candidatos) {
+  const elegidos = [];
+  const libros = new Set();
+  for (const f of candidatos) {
+    if (libros.size >= LIBROS_EGW) break;
+    if (!libros.has(f.obra)) {
+      libros.add(f.obra);
+      elegidos.push(f);
+    }
+  }
+  for (const f of candidatos) {
+    if (elegidos.length >= CANT_EGW) break;
+    if (!elegidos.includes(f)) elegidos.push(f);
+  }
+  return elegidos;
+}
+
 // ---------------------------------------------------------------------------
 // Búsqueda principal
 // ---------------------------------------------------------------------------
@@ -116,17 +138,18 @@ async function buscarContexto(pregunta) {
 
     const [biblia, egw] = await Promise.all([
       db.rpc('buscar_fragmentos', { ...params, cantidad: CANT_BIBLIA, solo_fuente: 'biblia' }),
-      db.rpc('buscar_fragmentos', { ...params, cantidad: CANT_EGW, solo_fuente: 'egw' }),
+      db.rpc('buscar_fragmentos', { ...params, cantidad: CANDIDATOS_EGW, solo_fuente: 'egw' }),
     ]);
     if (biblia.error) throw biblia.error;
     if (egw.error) throw egw.error;
+    const egwVariado = variarLibros(egw.data || []);
 
     // 3. Versículos que citan los párrafos de EGW encontrados. La búsqueda en EGW es
     //    muy precisa en temas doctrinales y sus párrafos citan justo los textos clave
     //    (ej. estado de los muertos -> Eclesiastés 9:5, Salmos 146:4).
     const citadasPorEgw = await traerCitas(
       db,
-      encontrarCitas((egw.data || []).map((f) => f.texto).join('\n'), CITAS_DE_EGW),
+      encontrarCitas(egwVariado.map((f) => f.texto).join('\n'), CITAS_DE_EGW),
     );
 
     // Orden: lo que pidió la persona, lo que cita EGW, búsqueda en la Biblia, EGW.
@@ -142,7 +165,7 @@ async function buscarContexto(pregunta) {
       ...unicos(pedidas),
       ...unicos(citadasPorEgw.map((c) => ({ ...c, exacta: false, citadaPorEgw: true }))),
       ...unicos(biblia.data || []).slice(0, cantBiblia),
-      ...unicos(egw.data || []),
+      ...unicos(egwVariado),
     ];
   } catch (e) {
     console.error('RAG: no se pudo buscar contexto:', e.message || e);
