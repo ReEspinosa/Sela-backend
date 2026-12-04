@@ -110,6 +110,10 @@ router.post('/chat', async (req, res) => {
     if (!Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: 'Falta el historial de mensajes.' });
     }
+    const ultimaPregunta = messages[messages.length - 1];
+    if (typeof ultimaPregunta?.content !== 'string' || ultimaPregunta.content.length > 1500) {
+      return res.status(400).json({ error: 'Tu pregunta es demasiado larga. Intenta resumirla en menos de 1,500 caracteres.' });
+    }
 
     const historialLimpio = messages
       .slice(-20)

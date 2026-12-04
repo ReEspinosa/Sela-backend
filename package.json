@@ -10,7 +10,8 @@
     "dev": "node --watch server.js",
     "ingest:biblia": "node scripts/ingest-biblia.js",
     "ingest:egw": "node scripts/ingest-egw.js",
-    "probar-rag": "node scripts/probar-rag.js"
+    "probar-rag": "node scripts/probar-rag.js",
+    "prueba-carga": "node scripts/prueba-carga.js"
   },
   "dependencies": {
     "@sendgrid/mail": "^8.1.6",
