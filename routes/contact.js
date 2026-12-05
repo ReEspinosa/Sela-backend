@@ -17,21 +17,52 @@ sgMail.setApiKey(process.env.SENDGRID_API_KEY);
 // CAMBIA: debe ser EXACTAMENTE el correo que verificaste como "Single Sender" en SendGrid.
 const REMITENTE = 'rebeca07e.r@gmail.com';
 
+// Convierte lo que escribe la persona en texto seguro para meterlo en el HTML del
+// correo (evita que alguien inyecte enlaces, imágenes o código).
+function escapar(valor) {
+  return String(valor)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+const CORREO_VALIDO = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]{2,}$/;
+
 router.post('/estudio', async (req, res) => {
   try {
-    const { nombre, telefono, pais, correo, modalidad } = req.body;
-
-    if (!nombre || !telefono || !pais || !correo || !modalidad) {
-      return res.status(400).json({ error: 'Todos los campos son obligatorios.' });
+    const campos = ['nombre', 'telefono', 'pais', 'correo', 'modalidad'];
+    const datos = {};
+    for (const c of campos) {
+      const v = req.body?.[c];
+      if (typeof v !== 'string' || !v.trim()) {
+        return res.status(400).json({ error: 'Todos los campos son obligatorios.' });
+      }
+      datos[c] = v.trim();
+    }
+    if (datos.nombre.length > 100 || datos.telefono.length > 30 || datos.pais.length > 60 || datos.correo.length > 120) {
+      return res.status(400).json({ error: 'Algún dato es demasiado largo.' });
+    }
+    if (!CORREO_VALIDO.test(datos.correo)) {
+      return res.status(400).json({ error: 'El correo no es válido.' });
+    }
+    if (!['en-linea', 'presencial'].includes(datos.modalidad)) {
+      return res.status(400).json({ error: 'Modalidad no válida.' });
     }
 
-    const modalidadTexto = modalidad === 'en-linea' ? 'En línea' : 'Presencial';
+    const correo = datos.correo;
+    const nombre = escapar(datos.nombre);
+    const telefono = escapar(datos.telefono);
+    const pais = escapar(datos.pais);
+    const correoHtml = escapar(datos.correo);
+    const modalidadTexto = datos.modalidad === 'en-linea' ? 'En línea' : 'Presencial';
 
     // 1. Correo de notificación para ti
     await sgMail.send({
       to: 'rebeca07e.r@gmail.com',
       from: REMITENTE,
-      subject: `Nueva solicitud de estudio bíblico — ${nombre}`,
+      subject: `Nueva solicitud de estudio bíblico — ${datos.nombre.replace(/[\r\n]/g, ' ')}`,
       html: `
         <div style="font-family: sans-serif; max-width: 500px;">
           <h2 style="margin-bottom: 24px;">Nueva solicitud de estudio bíblico</h2>
@@ -39,7 +70,7 @@ router.post('/estudio', async (req, res) => {
             <tr><td style="padding: 8px 16px; font-weight: bold; border-bottom: 1px solid #eee;">Nombre</td><td style="padding: 8px 16px; border-bottom: 1px solid #eee;">${nombre}</td></tr>
             <tr><td style="padding: 8px 16px; font-weight: bold; border-bottom: 1px solid #eee;">Teléfono</td><td style="padding: 8px 16px; border-bottom: 1px solid #eee;">${telefono}</td></tr>
             <tr><td style="padding: 8px 16px; font-weight: bold; border-bottom: 1px solid #eee;">País</td><td style="padding: 8px 16px; border-bottom: 1px solid #eee;">${pais}</td></tr>
-            <tr><td style="padding: 8px 16px; font-weight: bold; border-bottom: 1px solid #eee;">Correo</td><td style="padding: 8px 16px; border-bottom: 1px solid #eee;">${correo}</td></tr>
+            <tr><td style="padding: 8px 16px; font-weight: bold; border-bottom: 1px solid #eee;">Correo</td><td style="padding: 8px 16px; border-bottom: 1px solid #eee;">${correoHtml}</td></tr>
             <tr><td style="padding: 8px 16px; font-weight: bold;">Modalidad</td><td style="padding: 8px 16px;">${modalidadTexto}</td></tr>
           </table>
           <p style="color: #999; margin-top: 24px; font-size: 13px;">Enviado desde el formulario de Selá.</p>
